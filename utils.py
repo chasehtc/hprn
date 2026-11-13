@@ -81,14 +81,29 @@ def get_gcs_client():
     credentials = service_account.Credentials.from_service_account_file(config.CREDENTIALS_FILE)
     return storage.Client(credentials=credentials, project=config.PROJECT_ID)
 
-def upload_to_gcs(local_filename, gcs_path):
-    """Centralized function to upload any local file to Google Cloud Storage."""
+def upload_to_gcs(data_or_filename, gcs_path):
+
     try:
         client = get_gcs_client()
-        bucket = client.bucket(config.BUCKET_NAME)
+        bucket = client.bucket(config.GCS_BUCKET_NAME) # or config.BUCKET_NAME depending on your config
         blob = bucket.blob(gcs_path)
-        blob.upload_from_filename(local_filename)
-        print(f"  [GCS SUCCESS] Uploaded: gs://{config.BUCKET_NAME}/{gcs_path}")
+        
+        # 1. Existing local file path (JSON or CSV)
+        if isinstance(data_or_filename, str) and os.path.exists(data_or_filename):
+            blob.upload_from_filename(data_or_filename)
+            print(f"  [GCS SUCCESS] Uploaded local file: gs://{config.BUCKET_NAME}/{gcs_path}")
+            
+        else:
+            if isinstance(data_or_filename, list):
+                data_or_filename = "\n".join(json.dumps(item) for item in data_or_filename)
+            elif isinstance(data_or_filename, dict):
+                data_or_filename = json.dumps(data_or_filename)
+            elif gcs_path.endswith('.csv'):
+                content_type = "text/csv"
+                
+            blob.upload_from_string(data_or_filename, content_type=content_type)
+            print(f"  [GCS SUCCESS] Uploaded raw data directly: gs://{config.BUCKET_NAME}/{gcs_path}")
+            
     except Exception as e:
         print(f"  [GCS ERROR] Upload failed for {gcs_path}: {e}")
 

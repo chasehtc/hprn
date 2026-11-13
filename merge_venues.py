@@ -113,18 +113,14 @@ def extract_venue_records_from_json(data):
                     
     return extracted
 
-def load_from_local_directory():
-    """Scans raw directory, extracts venue lists, standardizes schema, and ignores non-venue JSONs."""
-    print(f"[1/4] Scanning: {config.RAW_DIR
-}")
-    if not os.path.exists(config.RAW_DIR
-):
-        print(f"  [WARN] Raw data directory not found: {config.RAW_DIR
-    }")
+def load_from_local_directory(current_pull_zips=None):
+    """Scans raw directory, extracts venue lists, standardizes schema, and filters by current pull ZIP codes."""
+    print(f"[1/4] Scanning: {config.RAW_DIR}")
+    if not os.path.exists(config.RAW_DIR):
+        print(f"  [WARN] Raw data directory not found: {config.RAW_DIR}")
         return pd.DataFrame()
         
-    all_files = glob.glob(os.path.join(config.RAW_DIR
-, "*.*"))
+    all_files = glob.glob(os.path.join(config.RAW_DIR, "*.*"))
     dfs = []
     
     for file in all_files:
@@ -172,7 +168,20 @@ def load_from_local_directory():
         except Exception as e:
             print(f"  [ERROR] Failed to process {os.path.basename(file)}: {e}")
             
-    return pd.concat(dfs, ignore_index=True) if dfs else pd.DataFrame()
+    combined = pd.concat(dfs, ignore_index=True) if dfs else pd.DataFrame()
+    
+    # Filter incoming raw records by current pull ZIP codes (preserving NCES records)
+    if not combined.empty and current_pull_zips:
+        valid_zips = set(str(z).zfill(5) for z in current_pull_zips)
+        combined["zip_code"] = combined["zip_code"].fillna("").astype(str).str.replace(r"\.0$", "", regex=True).str.zfill(5)
+        
+        is_nces_row = (
+            combined["source"].astype(str).str.lower().str.contains("nces", na=False) |
+            combined["place_id"].astype(str).str.lower().str.startswith("nces_", na=False)
+        )
+        combined = combined[combined["zip_code"].isin(valid_zips) | is_nces_row]
+        
+    return combined
 
 def clean_and_normalize(df):
     print("[2/4] Cleaning and normalizing schemas & stripping blank/null records...")
@@ -229,19 +238,29 @@ def haversine_distance(lat1, lon1, lat2, lon2):
     return 2.0 * R * np.arctan2(np.sqrt(a), np.sqrt(1.0 - a))
 
 def deduplicate_venues(df):
-    """Performs ID and robust proximity/similarity-based deduplication."""
+    """Performs ID and robust proximity/similarity-based deduplication, preserving NCES records untouched."""
     print("[3/4] Deduplicating venues (Robust Strategy)...")
     if df.empty:
         return df
         
     initial_count = len(df)
     
-    # 1. Deduplicate exact Place IDs (skip 'nan' or generic placeholders)
-    df_valid_ids = df[~df["place_id"].isin(["nan", "None", "", "null"])].drop_duplicates(subset=["place_id"], keep="first")
-    df_no_ids = df[df["place_id"].isin(["nan", "None", "", "null"])]
-    df = pd.concat([df_valid_ids, df_no_ids], ignore_index=True)
+    # 1. Isolate NCES records so they completely bypass deduplication and merging
+    is_nces = (
+        df["source"].astype(str).str.lower().str.contains("nces", na=False) |
+        df["place_id"].astype(str).str.lower().str.startswith("nces_", na=False)
+    )
+    df_nces = df[is_nces].copy()
+    df_other = df[~is_nces].copy()
     
-    records = df.to_dict("records")
+    print(f"  [NCES] Preserving {len(df_nces)} NCES records untouched.")
+
+    # 2. Deduplicate exact Place IDs for non-NCES records
+    df_valid_ids = df_other[~df_other["place_id"].isin(["nan", "None", "", "null"])].drop_duplicates(subset=["place_id"], keep="first")
+    df_no_ids = df_other[df_other["place_id"].isin(["nan", "None", "", "null"])]
+    df_other = pd.concat([df_valid_ids, df_no_ids], ignore_index=True)
+    
+    records = df_other.to_dict("records")
     final_records = []
     merged_indices = set()
     
@@ -273,9 +292,12 @@ def deduplicate_venues(df):
                     
         final_records.append(r1)
         
-    deduped_df = pd.DataFrame(final_records)
-    print(f"  [RESULT] Kept {len(deduped_df)} valid records (Removed {initial_count - len(deduped_df)} total duplicates/blanks).")
-    return deduped_df
+    deduped_other_df = pd.DataFrame(final_records)
+    
+    # 3. Concatenate non-NCES deduplicated records with isolated NCES records
+    final_combined_df = pd.concat([deduped_other_df, df_nces], ignore_index=True)
+    print(f"  [RESULT] Kept {len(final_combined_df)} valid records (Removed {initial_count - len(final_combined_df)} total duplicates/blanks; {len(df_nces)} NCES preserved).")
+    return final_combined_df
 
 def run_merge_pipeline():
     print("=== Merging Hooprun Pipeline ===")

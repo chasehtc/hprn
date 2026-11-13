@@ -10,8 +10,8 @@ import config
 import utils
 
 # --- CONFIGURATION ---
-MAX_ZIP_CODES_TO_PROCESS = 1
-RESULTS_PER_ZIP = 40
+MAX_ZIP_CODES_TO_PROCESS = 5
+RESULTS_PER_ZIP = 50
 
 SEARCH_KEYWORDS = ["indoor basketball gym", "recreation center", "fieldhouse", "sports complex"]
 
@@ -96,8 +96,8 @@ def process_and_save(raw_data, records, zip_code, source_type):
         "records": filtered
     }
 
-    print(f"  [{source_type.upper()}] Saved: {json_file} ({len(filtered)} kept, {dropped_count} dropped)")
-    utils.upload_to_gcs(json_file, f"raw/venues/{base_name}.json")
+    print(f"  [{source_type.upper()}] Uploading directly to GCS: raw/venues/{base_name}.json ({len(filtered)} kept, {dropped_count} dropped)")
+    utils.upload_to_gcs(output_payload, f"raw/venues/{base_name}.json")
 
 def run_unified_discovery():
     if not os.path.exists(config.INPUT_CSV):

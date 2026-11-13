@@ -116,6 +116,13 @@ def enrich_pipeline():
 
     if run_enrichment:
         df_master, df_existing = load_master_and_enriched()
+        if not df_existing.empty and "name" in df_existing.columns and "zip_code" in df_existing.columns:
+            # Map previously upgraded Google place_ids back onto master records
+            cache_map = df_existing.set_index(["name", "zip_code"])["place_id"].to_dict()
+            for idx, row in df_master.iterrows():
+                key = (row.get("name"), row.get("zip_code"))
+                if key in cache_map and str(cache_map[key]).startswith("ChIJ"):
+                    df_master.at[idx, "place_id"] = cache_map[key]
         cached_ids = set()
         enriched_records = []
 
@@ -141,18 +148,19 @@ def enrich_pipeline():
                 break
 
             place_id = str(row["place_id"])
+            current_enriched = row.get("exceptions" if "exceptions" in row else "enriched") # checking enriched status
 
-            # If already cached and enriched, skip making a new API call
-            if place_id in cached_ids:
-                enrichment_count += 1
+            # ONLY process records where 'enriched' is blank, null, or NaN
+            if pd.notna(current_enriched) and current_enriched != "":
+                enriched_records.append(row.to_dict())
                 continue
 
-            # Process non-Google IDs: attempt lookup once, then cache the result permanently
-            if place_id.startswith("osm_") or place_id.startswith("mun_") or place_id.startswith("social_"):
+            # Process non-Google IDs: attempt location upgrade once, then cache permanently
+            if place_id.startswith("osm_") or place_id.startswith("mun_") or place_id.startswith("social_") or place_id.startswith("nces_"):
                 record = row.to_dict()
                 
-                # Only attempt lookup if it hasn't already been processed/cached as checked
-                if not record.get("enriched"):
+                # NCES records skip lookup entirely; others attempt location match once
+                if not place_id.startswith("nces_"):
                     matched_place = find_place_id_by_location(
                         row.get('name'), 
                         row.get('address'), 
@@ -170,14 +178,13 @@ def enrich_pipeline():
                         print(f"    [UPGRADED] Matched '{row.get('name')}' to Google ID: {matched_place.get('id')}")
                     else:
                         print(f"    [NO GOOGLE MATCH] Keeping original ID for: {row.get('name')}")
-                
-                # Mark as enriched so it skips searching for this record on all future runs
+
                 record["enriched"] = True
                 enriched_records.append(record)
                 enrichment_count += 1
                 continue
 
-            # Fetch details for Google Places IDs
+            # Fetch details for standard Google Places IDs
             details = fetch_google_place_details(place_id)
             api_calls_made += 1
 
@@ -186,12 +193,12 @@ def enrich_pipeline():
                 record["phone"] = details.get("nationalPhoneNumber")
                 record["website"] = details.get("websiteUri")
                 record["opening_hours"] = json.dumps(details.get("regularOpeningHours"))
-                record["enriched"] = True
+                record["enriched"] = True   # Success
             else:
-                record["enriched"] = False
+                record["enriched"] = False  # Checked, pulled no results, will never retry
 
             enriched_records.append(record)
-            enrichment_count += 1
+            enrichment_count += 1   
 
         print(f"\n[3/3] Packaging structured records. API Calls: {api_calls_made}")
         df_final = pd.DataFrame(enriched_records)

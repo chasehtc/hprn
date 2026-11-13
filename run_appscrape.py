@@ -194,12 +194,15 @@ def run_social_ingestion():
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
     if social_facts:
-        social_file = os.path.join(config.RAW_DIR, f"social_signals_{timestamp}.json")
-        utils.upload_to_gcs(social_file, f"raw/social/social_signals_{timestamp}.json")
+        utils.upload_to_gcs(social_facts, f"raw/social/social_signals_{timestamp}.json")
 
     if discovered_venues:
-        venues_file = os.path.join(config.RAW_DIR, f"venues_social_{timestamp}.json")
-        utils.upload_to_gcs(venues_file, f"raw/venues/venues_social_{timestamp}.json")
+        venues_payload = {
+            "metadata": {"source_type": "social_media", "timestamp": timestamp}, 
+            "records": discovered_venues
+        }
+        utils.upload_to_gcs(venues_payload, f"raw/venues/venues_social_{timestamp}.json")
+        
 # --- 2. FOOT-TRAFFIC INGESTION PIPELINE ---
 def get_venue_place_ids():
     """Reads master_venues.csv and extracts valid Google Place IDs."""
@@ -286,8 +289,8 @@ def run_traffic_ingestion():
         raw_traffic_payload = scrape_popular_times(target_venues)
         if raw_traffic_payload:
             sanitized_payload = [sanitize_keys(item) for item in raw_traffic_payload]
-            utils.upload_to_gcs(JSON_LOCAL_PATH, f"raw/traffic/traffic_latest_{timestamp}.json")
             timestamp = datetime.now().strftime("%Y-%m-%d_%H%M")
+            utils.upload_to_gcs(sanitized_payload, f"raw/traffic/traffic_latest_{timestamp}.json")
         else:
             print("  [ERROR] Traffic ingestion aborted due to extraction failure.")
 
