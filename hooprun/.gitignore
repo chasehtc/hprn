@@ -1,0 +1,15 @@
+credentials.json
+clean/credentials.json
+config.py
+*.json
+*.csv
+clean/
+raw/
+nces/
+__pycache__/
+.venv/
+.idea/
+.vscode/
+practice.py
+test.py
+juicevs/
