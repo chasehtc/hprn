@@ -22,7 +22,7 @@ BQ_TABLE_MAPPINGS = {
     "raw_venues": {        
         "table_name": "raw_venues",        
         "format": bigquery.SourceFormat.NEWLINE_DELIMITED_JSON,        
-        "gcs_path": "raw/venues/final_venues.json",       
+        "gcs_path": "staged/final_venues.json",       
         "write_disposition": bigquery.WriteDisposition.WRITE_TRUNCATE # Master list is fully recompiled each run    
     },    
     "raw_traffic": {        
@@ -55,12 +55,42 @@ def load_master_and_enriched():
     print("[1/3] Loading local master and existing cache context...")    
     if not os.path.exists(config.LOCAL_MASTER):        
         raise FileNotFoundError(f"Master file '{config.LOCAL_MASTER}' missing. Please run merge_venues.py first.")    
+    
     df_master = pd.read_csv(config.LOCAL_MASTER, dtype={'place_id': str})    
     df_existing = pd.DataFrame()    
+    
     if os.path.exists(LOCAL_ENRICHED):        
         print("  Sourced local directory cache.")        
         df_existing = pd.read_csv(LOCAL_ENRICHED, dtype={'place_id': str})    
-    return df_master, df_existing    
+        
+        # Normalize cache keys for robust matching
+        if not df_existing.empty and "name" in df_existing.columns and "zip_code" in df_existing.columns:
+            df_existing['norm_name'] = df_existing['name'].astype(str).str.lower().str.strip()
+            df_existing['norm_zip'] = df_existing['zip_code'].fillna('').astype(str).str.replace(r'\.0$', '', regex=True).str.zfill(5)
+            
+            # Map of previously upgraded Google place_ids (starting with ChIJ)
+            cache_map = df_existing[df_existing['place_id'].astype(str).str.startswith("ChIJ", na=False)].set_index(["norm_name", "norm_zip"])["place_id"].to_dict()
+            
+            # Normalize master keys
+            df_master['norm_name'] = df_master['name'].astype(str).str.lower().str.strip()
+            df_master['norm_zip'] = df_master['zip_code'].fillna('').astype(str).str.replace(r'\.0$', '', regex=True).str.zfill(5)
+            
+            upgrades_applied = 0
+            for idx, row in df_master.iterrows():
+                key = (row.get("norm_name"), row.get("norm_zip"))
+                if key in cache_map:
+                    df_master.at[idx, "place_id"] = cache_map[key]
+                    upgrades_applied += 1
+            
+            if upgrades_applied > 0:
+                print(f"  [CACHE] Applied {upgrades_applied} cached Google IDs to master records.")
+                # Clean up temporary columns before returning
+                df_master.drop(columns=['norm_name', 'norm_zip'], errors='ignore', inplace=True)
+                # Permanently save the upgraded IDs back to master_venues.csv
+                df_master.to_csv(config.LOCAL_MASTER, index=False)
+
+    df_master.drop(columns=[c for c in ['norm_name', 'norm_zip'] if c in df_master.columns], errors='ignore', inplace=True)
+    return df_master, df_existing   
 
 def fetch_google_place_details(place_id):    
     url = f"https://places.googleapis.com/v1/places/{place_id}"    
@@ -215,7 +245,7 @@ def enrich_pipeline():
 
             # Upload NDJSON to GCS staging directly using the records object
             if has_changes:
-                utils.upload_to_gcs(records, f"raw/venues/{config.CLOUD_MASTER}")
+                utils.upload_to_gcs(records, f"staged/{os.path.basename(config.CLOUD_MASTER)}")
                 load_all_tables_to_bigquery()
             else:
                 print("  [INFO] No new venue changes detected. Skipping GCS upload and BigQuery sync.")

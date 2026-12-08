@@ -141,9 +141,23 @@ def load_from_gcs(current_pull_zips=None):
                     if local_file_path.endswith(".csv"):
                         df = pd.read_csv(local_file_path)
                     elif local_file_path.endswith(".json"):
+                        venue_data = []
                         with open(local_file_path, "r", encoding="utf-8") as f:
-                            data = json.load(f)
-                        venue_data = extract_venue_records_from_json(data)
+                            try:
+                                # Try standard JSON load first (handles arrays/dicts)
+                                data = json.load(f)
+                                venue_data = extract_venue_records_from_json(data)
+                            except json.JSONDecodeError:
+                                # Fallback: Parse as NDJSON (line-by-line) if standard load fails
+                                f.seek(0)
+                                for line in f:
+                                    if line.strip():
+                                        try:
+                                            line_data = json.loads(line)
+                                            venue_data.extend(extract_venue_records_from_json(line_data))
+                                        except json.JSONDecodeError:
+                                            continue
+                                            
                         if not venue_data:
                             continue
                         df = pd.DataFrame(venue_data)
@@ -218,15 +232,20 @@ def clean_and_normalize(df):
     has_coords = df["latitude"].notna() & df["longitude"].notna()
 
     name_lower = df["name"].str.lower()
-    is_not_negative = ~name_lower.str.contains('|'.join(utils.NEGATIVE_KEYWORDS), case=False, na=False)
-    is_not_standalone_park = ~name_lower.str.contains(r'\bpark\b(?!s)', case=False, na=False, regex=True)
+    # 1. Define facility terms that override the park filter
+    has_facility_term = name_lower.str.contains(
 
-    is_not_nameless_municipal = ~(
-        df['source'].str.contains('municipal', na=False) & 
-        (df['name'].str.lower().str.startswith('mun') | df['name'].str.lower().isin(['municipal facility']))
+        r'community center|recreation center|rec center|fieldhouse|sports complex|gym|ymca|y\.m\.c\.a', 
+        case=False, na=False, regex=True
     )
     
-    clean_df = df[is_valid_name & is_not_empty_name & has_coords & is_not_nameless_municipal & is_not_negative & is_not_standalone_park].copy()
+    is_not_negative_keyword = ~name_lower.str.contains('|'.join(utils.NEGATIVE_KEYWORDS), case=False, na=False)
+    is_standalone_park = name_lower.str.contains(r'\bpark\b', case=False, na=False, regex=True) & (~has_facility_term)
+    is_not_negative = is_not_negative_keyword & (~is_standalone_park)
+    is_not_nameless_municipal = ~(df['source'].str.contains('municipal', na=False) & (df['name'].str.lower().str.startswith('mun') | df['name'].str.lower().isin(['municipal facility']))
+    )
+    
+    clean_df = df[is_valid_name & is_not_empty_name & has_coords & is_not_nameless_municipal & is_not_negative].copy()
     
     dropped_blanks = len(df) - len(clean_df)
     if dropped_blanks > 0:

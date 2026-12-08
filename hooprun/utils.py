@@ -30,7 +30,7 @@ NEGATIVE_KEYWORDS = [
     "diving", "golf", "outdoor", "kung fu", "skating", "sluggers", "tae kwon do",
     "dojo", "jiu", "jitsu", "kendo", "fencing", "grappling", "raceway", "climbing",
     "driving range", "paintball", "shooting", "gun range", "racing", "cages"
-    "race course", "racetrack", "bowling", "soccer", "softball", "aquatic", "park ",
+    "race course", "racetrack", "bowling", "soccer", "softball", "aquatic",
     "fencing", "volleyball", "pickleball", "skate", "martial", "senior center"
 ]
 

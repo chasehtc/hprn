@@ -315,6 +315,14 @@ def sanitize_keys(item):
         return [sanitize_keys(x) for x in item]
     return item
 
+def normalize_traffic_record(record):
+    """Ensures fields like placesTags have a consistent data type across runs."""
+    if "placesTags" in record:
+        # If Apify returns it as a dict or list, convert it to a consistent JSON string
+        if isinstance(record["placesTags"], (dict, list)):
+            record["placesTags"] = json.dumps(record["placesTags"])
+    return record
+
 def run_traffic_ingestion():
     """Executes the Foot-Traffic Ingestion Pipeline."""
     print("\n--- Running Foot-Traffic Ingestion ---")
@@ -328,7 +336,8 @@ def run_traffic_ingestion():
     if target_venues:
         raw_traffic_payload = scrape_popular_times(target_venues)
         if raw_traffic_payload:
-            sanitized_payload = [sanitize_keys(item) for item in raw_traffic_payload]
+            normalized_payload = [normalize_traffic_record(item) for item in raw_traffic_payload]
+            sanitized_payload = [sanitize_keys(item) for item in normalized_payload]
             timestamp = datetime.now().strftime("%Y-%m-%d_%H%M")
             utils.upload_to_gcs(sanitized_payload, f"raw/traffic/traffic_latest_{timestamp}.json")
         else:

@@ -10,7 +10,7 @@ import config
 import utils
 
 # --- CONFIGURATION ---
-MAX_ZIP_CODES_TO_PROCESS = 5
+MAX_ZIP_CODES_TO_PROCESS = 9
 RESULTS_PER_ZIP = 50
 
 SEARCH_KEYWORDS = ["indoor basketball gym", "recreation center", "fieldhouse", "sports complex"]
@@ -37,12 +37,12 @@ def fetch_municipal_geojson(dataset_id):
         return response.json()
     except: return {}
 
-def fetch_osm_data(city_name):
-    overpass_url = "https://overpass-api.de/api/interpreter"
+def fetch_osm_data(city_name, state_code):
+    overpass_url = "https://lz4.overpass-api.de/api/interpreter"
     headers = {"User-Agent": "HooprunDemandBot/1.0"}
     query = f"""
     [out:json][timeout:25];
-    area["name"="{city_name}"]->.searchArea;
+    geocodeArea("{city_name}, {state_code}")->.searchArea;
     (
       node["sport"="basketball"](area.searchArea);
       way["sport"="basketball"](area.searchArea);
@@ -61,6 +61,11 @@ def fetch_osm_data(city_name):
             print("  [ERROR] Overpass rate limit (429) hit. Waiting...")
             time.sleep(60)
             return {}
+        if response.status_code != 200:
+            print(f"  [ERROR] Overpass returned status code {response.status_code}:")
+            print(response.text[:500]) # Prints the first 500 characters of the error/HTML page
+        return {}
+            
         response.raise_for_status()
         return response.json()
     except Exception as e:
@@ -109,7 +114,7 @@ def run_unified_discovery():
             return
 
     processed_zips = utils.load_processed_zips()
-    df_locales = pd.read_csv(config.INPUT_CSV)
+    df_locales = pd.read_csv(config.INPUT_CSV, dtype={'zip_code': str})
 
     zips_processed_count = 0   
     for _, row in df_locales.iterrows():
@@ -117,7 +122,7 @@ def run_unified_discovery():
             print(f"\n[INFO] Reached MAX_ZIP_CODES_TO_PROCESS limit ({MAX_ZIP_CODES_TO_PROCESS}). Stopping ingestion.")
             break
 
-        zip_code = str(row['zip_code']).zfill(5)
+        zip_code = str(row['zip_code']).split('.')[0].zfill(5)
         
         # Check if all scrapers are already done for this ZIP
         zip_status = processed_zips.get(zip_code, {})
@@ -174,7 +179,7 @@ def run_unified_discovery():
             if city:
                 # --- OSM SCRAPER ---
                 if not zip_status.get("osm"):
-                    osm_raw = fetch_osm_data(city)
+                    osm_raw = fetch_osm_data(city, state)
                     if isinstance(osm_raw, dict) and osm_raw.get("elements"):
                         osm_records = []
                         seen = set()
